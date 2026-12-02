@@ -1,10 +1,17 @@
 package com.foodordering.onlineorderservice;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
@@ -68,6 +76,94 @@ class OrderPersistenceIntegrationTests {
 				.andExpect(status().isConflict());
 
 		assertEquals(1, countOrders(orderId));
+	}
+
+	@Test
+	void resolvesConcurrentEquivalentSubmissionsWithoutServerErrors() throws Exception {
+		UUID orderId = UUID.randomUUID();
+		installInsertDelay();
+
+		try {
+			List<Integer> responseStatuses = submitConcurrently(
+					orderJson(orderId, 2),
+					orderJson(orderId, 2));
+
+			assertEquals(1, responseStatuses.stream().filter(status -> status == 201).count());
+			assertEquals(1, responseStatuses.stream().filter(status -> status == 200).count());
+			assertEquals(1, countOrders(orderId));
+		} finally {
+			removeInsertDelay();
+		}
+	}
+
+	@Test
+	void resolvesConcurrentConflictingSubmissionsWithoutServerErrors() throws Exception {
+		UUID orderId = UUID.randomUUID();
+		installInsertDelay();
+
+		try {
+			List<Integer> responseStatuses = submitConcurrently(
+					orderJson(orderId, 2),
+					orderJson(orderId, 3));
+
+			assertEquals(1, responseStatuses.stream().filter(status -> status == 201).count());
+			assertEquals(1, responseStatuses.stream().filter(status -> status == 409).count());
+			assertTrue(responseStatuses.stream().allMatch(status -> status == 201 || status == 409));
+			assertEquals(1, countOrders(orderId));
+		} finally {
+			removeInsertDelay();
+		}
+	}
+
+	private List<Integer> submitConcurrently(String... orderJsonBodies) throws Exception {
+		ExecutorService executor = Executors.newFixedThreadPool(orderJsonBodies.length);
+		CountDownLatch ready = new CountDownLatch(orderJsonBodies.length);
+		CountDownLatch start = new CountDownLatch(1);
+		try {
+			List<Future<Integer>> responses = new ArrayList<>();
+			for (String body : orderJsonBodies) {
+				responses.add(executor.submit(() -> {
+					ready.countDown();
+					start.await();
+					MvcResult result = mockMvc.perform(post("/api/v1/orders")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(body))
+							.andReturn();
+					return result.getResponse().getStatus();
+				}));
+			}
+			ready.await();
+			start.countDown();
+			List<Integer> statuses = new ArrayList<>();
+			for (Future<Integer> response : responses) {
+				statuses.add(response.get());
+			}
+			return statuses;
+		} finally {
+			executor.shutdownNow();
+		}
+	}
+
+	private void installInsertDelay() {
+		jdbcTemplate.execute("""
+				CREATE OR REPLACE FUNCTION delay_order_insert() RETURNS trigger
+				LANGUAGE plpgsql AS $$
+				BEGIN
+					PERFORM pg_sleep(0.5);
+					RETURN NEW;
+				END;
+				$$
+				""");
+		jdbcTemplate.execute("""
+				CREATE TRIGGER delay_order_insert_trigger
+				BEFORE INSERT ON orders
+				FOR EACH ROW EXECUTE FUNCTION delay_order_insert()
+				""");
+	}
+
+	private void removeInsertDelay() {
+		jdbcTemplate.execute("DROP TRIGGER IF EXISTS delay_order_insert_trigger ON orders");
+		jdbcTemplate.execute("DROP FUNCTION IF EXISTS delay_order_insert()");
 	}
 
 	private int countOrders(UUID orderId) {
