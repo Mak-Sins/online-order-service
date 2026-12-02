@@ -43,6 +43,28 @@ New orders are persisted transactionally. Equivalent replays return `200`, and c
 
 Database failures remain server errors and are not converted to successful acknowledgements; the Router should treat transient server failures as retryable.
 
+## Run with Docker
+
+Build the image from this repository:
+
+```text
+docker build -t online-order-service:local .
+```
+
+The runtime image uses Java 21 and runs as UID/GID `10001`, not as root. Start the container with database settings supplied through environment variables:
+
+```text
+docker run --rm -p 8080:8080 --env SPRING_DATASOURCE_URL --env SPRING_DATASOURCE_USERNAME --env SPRING_DATASOURCE_PASSWORD online-order-service:local
+```
+
+Set these variables in the environment where Docker runs the command. The JDBC URL must use a hostname and port reachable from inside the container. For a PostgreSQL port published on the host, `jdbc:postgresql://host.docker.internal:5433/online_orders` is an example URL; on a Docker network, use the database container's network name and port instead. Keep credentials outside the image and source control.
+
+Check readiness after the database is available:
+
+```text
+curl http://localhost:8080/actuator/health/readiness
+```
+
 ## Run tests
 
 The PostgreSQL integration tests use Testcontainers and require Docker to be running. Contract tests read the schema and fixtures from the sibling `food-ordering-platform` checkout. By default, the repository expects that checkout at `../food-ordering-platform`. To use another location, set `FOOD_ORDERING_PLATFORM_DIR` to the platform repository directory before running the Maven tests.

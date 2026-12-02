@@ -21,5 +21,5 @@
 
 ## 5. Container Packaging and Service Runbook
 
-- [ ] 5.1 Add a multi-stage Java 21 Dockerfile and `.dockerignore`, run the image as a non-root user, and document build/run configuration in the service README; verify the image builds, the container runs as non-root, and its readiness check passes against PostgreSQL.
+- [x] 5.1 Add a multi-stage Java 21 Dockerfile and `.dockerignore`, run the image as a non-root user, and document build/run configuration in the service README; verify the image builds, the container runs as non-root, and its readiness check passes against PostgreSQL.
 - [ ] 5.2 Run the container on the platform network using the `online_orders` database and `online_service` credentials; verify a valid online order is persisted and an equivalent replay does not add a row.
