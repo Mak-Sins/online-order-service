@@ -38,12 +38,11 @@ Malformed JSON, unsupported schema versions, and missing or invalid contract fie
 | `200 OK` | An order with the same `orderId` and equivalent JSON content was already stored. Object key order and insignificant whitespace do not affect equivalence. |
 | `400 Bad Request` | The request is malformed or invalid, uses an unsupported schema version, or is not an `ONLINE` order. |
 | `409 Conflict` | The `orderId` is already stored with different order content. |
-| `503 Service Unavailable` | The service cannot currently accept or persist the order; this is a retryable failure. |
 
-### Current implementation status
+New orders are persisted transactionally. Equivalent replays return `200`, and conflicting reuse of an `orderId` returns `409`. PostgreSQL integration tests verify these outcomes and that a new order is committed before `201` is returned.
 
-Request validation and HTTP handling are implemented. The `201` response is verified with a mocked submission service; invalid requests are verified to return `400` without invoking submission. Persistence is not implemented yet, so valid submissions currently receive `503`. The `200` replay and `409` conflict responses describe the target API behavior and will become active with the persistence and idempotency implementation.
+Database failures remain server errors and are not converted to successful acknowledgements; the Router should treat transient server failures as retryable.
 
-## Contract tests
+## Run tests
 
-Tests read the schema and fixtures from the sibling `food-ordering-platform` checkout. By default, the repository expects that checkout at `../food-ordering-platform`. To use another location, set `FOOD_ORDERING_PLATFORM_DIR` to the platform repository directory before running the Maven tests.
+The PostgreSQL integration tests use Testcontainers and require Docker to be running. Contract tests read the schema and fixtures from the sibling `food-ordering-platform` checkout. By default, the repository expects that checkout at `../food-ordering-platform`. To use another location, set `FOOD_ORDERING_PLATFORM_DIR` to the platform repository directory before running the Maven tests.
