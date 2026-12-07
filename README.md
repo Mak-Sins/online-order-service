@@ -65,6 +65,21 @@ Check readiness after the database is available:
 curl http://localhost:8080/actuator/health/readiness
 ```
 
+## Metrics
+
+The service exposes Prometheus-format metrics through Actuator:
+
+```text
+curl http://localhost:8080/actuator/prometheus
+```
+
+In addition to Spring runtime, HTTP, and HikariCP connection-pool metrics, the service exports:
+
+- `food_order_persistence_total` with bounded `order_type`, `outcome`, and `failure_category` labels. Outcomes include `created`, `equivalent_replay`, `conflict`, and `error`.
+- `food_order_persistence_duration_seconds`, a histogram of persistence attempts by `order_type`.
+
+Metric labels never include order IDs, product IDs, payload values, or raw exception messages. Only the `health` and `prometheus` Actuator endpoints are exposed.
+
 ## Run tests
 
 The PostgreSQL integration tests use Testcontainers and require Docker to be running. Contract tests read the schema and fixtures from the sibling `food-ordering-platform` checkout. By default, the repository expects that checkout at `../food-ordering-platform`. To use another location, set `FOOD_ORDERING_PLATFORM_DIR` to the platform repository directory before running the Maven tests.

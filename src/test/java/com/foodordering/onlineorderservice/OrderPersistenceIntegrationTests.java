@@ -13,6 +13,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,6 +34,9 @@ class OrderPersistenceIntegrationTests {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
+	private MeterRegistry meterRegistry;
 
 	@Test
 	void commitsNewOrderBeforeReturningCreated() throws Exception {
@@ -75,6 +81,48 @@ class OrderPersistenceIntegrationTests {
 				.content(orderJson(orderId, 3)))
 				.andExpect(status().isConflict());
 
+		assertEquals(1, countOrders(orderId));
+	}
+
+	@Test
+	void recordsCreatedReplayAndConflictPersistenceOutcomes() throws Exception {
+		UUID orderId = UUID.randomUUID();
+		double createdBefore = persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.CREATED,
+				OrderPersistenceMetrics.FailureCategory.NONE);
+		double replayBefore = persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.EQUIVALENT_REPLAY,
+				OrderPersistenceMetrics.FailureCategory.NONE);
+		double conflictBefore = persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.CONFLICT,
+				OrderPersistenceMetrics.FailureCategory.ORDER_ID_CONFLICT);
+		long durationBefore = persistenceAttemptCount();
+
+		mockMvc.perform(post("/api/v1/orders")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(orderJson(orderId, 2)))
+				.andExpect(status().isCreated());
+
+		mockMvc.perform(post("/api/v1/orders")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(equivalentOrderJson(orderId)))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(post("/api/v1/orders")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(orderJson(orderId, 3)))
+				.andExpect(status().isConflict());
+
+		assertEquals(createdBefore + 1, persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.CREATED,
+				OrderPersistenceMetrics.FailureCategory.NONE));
+		assertEquals(replayBefore + 1, persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.EQUIVALENT_REPLAY,
+				OrderPersistenceMetrics.FailureCategory.NONE));
+		assertEquals(conflictBefore + 1, persistenceOutcome(
+				OrderPersistenceMetrics.Outcome.CONFLICT,
+				OrderPersistenceMetrics.FailureCategory.ORDER_ID_CONFLICT));
+		assertEquals(durationBefore + 3, persistenceAttemptCount());
 		assertEquals(1, countOrders(orderId));
 	}
 
@@ -171,6 +219,25 @@ class OrderPersistenceIntegrationTests {
 				"SELECT COUNT(*) FROM orders WHERE order_id = ?",
 				Integer.class,
 				orderId);
+	}
+
+	private double persistenceOutcome(
+			OrderPersistenceMetrics.Outcome outcome,
+			OrderPersistenceMetrics.FailureCategory failureCategory) {
+		Counter counter = meterRegistry.find(OrderPersistenceMetrics.PERSISTENCE_COUNTER)
+				.tags(
+						"order_type", "online",
+						"outcome", outcome.label(),
+						"failure_category", failureCategory.label())
+				.counter();
+		return counter == null ? 0 : counter.count();
+	}
+
+	private long persistenceAttemptCount() {
+		Timer timer = meterRegistry.find(OrderPersistenceMetrics.PERSISTENCE_DURATION)
+				.tag("order_type", "online")
+				.timer();
+		return timer == null ? 0 : timer.count();
 	}
 
 	private String orderJson(UUID orderId, int quantity) {
