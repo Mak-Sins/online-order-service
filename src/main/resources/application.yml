@@ -1,10 +1,25 @@
 spring:
   application:
     name: online-order-service
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
   datasource:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+
+delivery:
+  outbox:
+    exchange: ${DELIVERY_REQUEST_EXCHANGE:delivery.events}
+    routing-key: ${DELIVERY_REQUEST_ROUTING_KEY:delivery.requested.v1}
+    confirm-timeout-millis: ${DELIVERY_OUTBOX_CONFIRM_TIMEOUT_MILLIS:5000}
 
 management:
   endpoint:
