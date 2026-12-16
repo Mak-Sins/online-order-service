@@ -43,6 +43,34 @@ New orders are persisted transactionally. Equivalent replays return `200`, and c
 
 Database failures remain server errors and are not converted to successful acknowledgements; the Router should treat transient server failures as retryable.
 
+## Recent orders (temporary local-development endpoint)
+
+`GET /api/v1/orders/recent` is a temporary, read-only endpoint for the local operations dashboard. It is not a supported public API and must not be exposed on a publicly reachable host interface.
+
+The endpoint returns a JSON array containing up to 30 orders, ordered by `submittedAt` descending and `orderId` ascending for ties. Each summary contains:
+
+- `orderId`: order UUID
+- `orderType`: order type
+- `submittedAt`: submission timestamp
+- `productIds`: product IDs in the order's item order
+- `fulfillmentType`: present when the stored order includes it; omitted otherwise
+
+Example response:
+
+```json
+[
+  {
+    "orderId": "11111111-1111-4111-8111-111111111111",
+    "orderType": "ONLINE",
+    "submittedAt": "2026-12-02T10:00:00Z",
+    "productIds": ["burger", "fries"],
+    "fulfillmentType": "DELIVERY"
+  }
+]
+```
+
+In the platform's `compose.yaml`, the service is published as `127.0.0.1:8081:8080`, restricting host access to loopback. Keep that host binding loopback-only when running locally; do not change it to a public interface.
+
 ## Run with Docker
 
 Build the image from this repository:

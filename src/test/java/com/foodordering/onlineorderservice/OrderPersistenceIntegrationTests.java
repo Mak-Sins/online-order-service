@@ -1,10 +1,14 @@
 package com.foodordering.onlineorderservice;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -13,6 +17,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -24,6 +30,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.annotation.Rollback;
+import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -37,6 +45,9 @@ class OrderPersistenceIntegrationTests {
 
 	@Autowired
 	private MeterRegistry meterRegistry;
+
+	@Autowired
+	private ObjectMapper objectMapper;
 
 	@Test
 	void commitsNewOrderBeforeReturningCreated() throws Exception {
@@ -82,6 +93,67 @@ class OrderPersistenceIntegrationTests {
 				.andExpect(status().isConflict());
 
 		assertEquals(1, countOrders(orderId));
+	}
+
+	@Test
+	@Transactional
+	@Rollback
+	void returnsOrderedRecentOrderSummariesCappedAtThirtyWithoutChangingDatabaseState() throws Exception {
+		UUID firstTiedOrderId = UUID.fromString("00000000-0000-4000-8000-000000000001");
+		UUID secondTiedOrderId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+		OffsetDateTime latestSubmittedAt = OffsetDateTime.parse("2100-01-01T00:00:00Z");
+		List<UUID> expectedOrderIds = new ArrayList<>(List.of(firstTiedOrderId, secondTiedOrderId));
+
+		insertPersistedOrder(
+				firstTiedOrderId,
+				latestSubmittedAt,
+				recentOrderJson(
+						firstTiedOrderId,
+						latestSubmittedAt,
+						"[{\"productId\":\"burger\",\"quantity\":2},{\"productId\":\"fries\",\"quantity\":1}]",
+						null));
+		insertPersistedOrder(
+				secondTiedOrderId,
+				latestSubmittedAt,
+				recentOrderJson(
+						secondTiedOrderId,
+						latestSubmittedAt,
+						"[{\"productId\":\"pizza\",\"quantity\":1}]",
+						"DELIVERY"));
+
+		for (int index = 0; index < 30; index++) {
+			UUID orderId = UUID.randomUUID();
+			OffsetDateTime submittedAt = latestSubmittedAt.minusMinutes(index + 1);
+			insertPersistedOrder(
+					orderId,
+					submittedAt,
+					recentOrderJson(orderId, submittedAt, "[{\"productId\":\"product-" + index
+							+ "\",\"quantity\":1}]", null));
+			if (index < 28) {
+				expectedOrderIds.add(orderId);
+			}
+		}
+
+		int orderCountBeforeRequest = countAllOrders();
+		int outboxCountBeforeRequest = countAllDeliveryOutboxEntries();
+
+		MvcResult recentOrdersResponse = mockMvc.perform(get("/api/v1/orders/recent"))
+				.andExpect(status().isOk())
+				.andReturn();
+
+		List<RecentOrderSummary> summaries = objectMapper.readValue(
+				recentOrdersResponse.getResponse().getContentAsString(),
+				new TypeReference<>() {});
+		assertEquals(30, summaries.size());
+		assertEquals(expectedOrderIds, summaries.stream().map(RecentOrderSummary::orderId).toList());
+		assertEquals(List.of("burger", "fries"), summaries.get(0).productIds());
+		assertNull(summaries.get(0).fulfillmentType());
+		assertEquals("DELIVERY", summaries.get(1).fulfillmentType());
+		assertFalse(recentOrdersResponse.getResponse().getContentAsString().contains("\"payload\""));
+		assertFalse(recentOrdersResponse.getResponse().getContentAsString().contains("\"payload_sha256\""));
+
+		assertEquals(orderCountBeforeRequest, countAllOrders());
+		assertEquals(outboxCountBeforeRequest, countAllDeliveryOutboxEntries());
 	}
 
 	@Test
@@ -219,6 +291,45 @@ class OrderPersistenceIntegrationTests {
 				"SELECT COUNT(*) FROM orders WHERE order_id = ?",
 				Integer.class,
 				orderId);
+	}
+
+	private void insertPersistedOrder(UUID orderId, OffsetDateTime submittedAt, String payload) {
+		jdbcTemplate.update("""
+				INSERT INTO orders (order_id, order_type, submitted_at, payload, payload_sha256)
+				VALUES (?, 'ONLINE', ?, CAST(? AS JSONB), ?)
+				""",
+				orderId,
+				submittedAt,
+				payload,
+				"a".repeat(64));
+	}
+
+	private String recentOrderJson(
+			UUID orderId,
+			OffsetDateTime submittedAt,
+			String itemsJson,
+			String fulfillmentType) {
+		int schemaVersion = fulfillmentType == null ? 1 : 2;
+		String fulfillmentProperty = fulfillmentType == null
+				? ""
+				: ",\"fulfillmentType\":\"" + fulfillmentType + "\"";
+		return """
+				{
+				  "schemaVersion": %d,
+				  "orderId": "%s",
+				  "orderType": "ONLINE",
+				  "submittedAt": "%s",
+				  "items": %s%s
+				}
+				""".formatted(schemaVersion, orderId, submittedAt, itemsJson, fulfillmentProperty);
+	}
+
+	private int countAllOrders() {
+		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM orders", Integer.class);
+	}
+
+	private int countAllDeliveryOutboxEntries() {
+		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM delivery_outbox", Integer.class);
 	}
 
 	private double persistenceOutcome(
