@@ -148,7 +148,10 @@ class OrderPersistenceIntegrationTests {
 		assertEquals(expectedOrderIds, summaries.stream().map(RecentOrderSummary::orderId).toList());
 		assertEquals(List.of("burger", "fries"), summaries.get(0).productIds());
 		assertNull(summaries.get(0).fulfillmentType());
+		assertNull(summaries.get(0).city());
 		assertEquals("DELIVERY", summaries.get(1).fulfillmentType());
+		assertEquals("Novi Sad", summaries.get(1).city());
+		assertNull(summaries.get(2).city());
 		assertFalse(recentOrdersResponse.getResponse().getContentAsString().contains("\"payload\""));
 		assertFalse(recentOrdersResponse.getResponse().getContentAsString().contains("\"payload_sha256\""));
 
@@ -313,15 +316,19 @@ class OrderPersistenceIntegrationTests {
 		String fulfillmentProperty = fulfillmentType == null
 				? ""
 				: ",\"fulfillmentType\":\"" + fulfillmentType + "\"";
+		String deliveryAddressProperty = "DELIVERY".equals(fulfillmentType)
+				? ",\"deliveryAddress\":{\"city\":\"Novi Sad\",\"streetName\":\"Nigrutinova\",\"houseNumber\":1}"
+				: "";
 		return """
 				{
 				  "schemaVersion": %d,
 				  "orderId": "%s",
 				  "orderType": "ONLINE",
 				  "submittedAt": "%s",
-				  "items": %s%s
+				  "items": %s%s%s
 				}
-				""".formatted(schemaVersion, orderId, submittedAt, itemsJson, fulfillmentProperty);
+				""".formatted(schemaVersion, orderId, submittedAt, itemsJson, fulfillmentProperty,
+				deliveryAddressProperty);
 	}
 
 	private int countAllOrders() {
